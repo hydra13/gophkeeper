@@ -1,60 +1,61 @@
-# Перешифрование данных (re-encryption)
+# Data Re-encryption
 
-## Обзор
+## Overview
 
-При ротации ключей шифрования часть данных остаётся зашифрованной устаревшими (deprecated) ключами. Фоновый job `reencrypt.Job` автоматически находит такие записи и перешифровывает их текущим активным ключом.
+After key rotation, some records are still encrypted with deprecated keys. When enabled, the `reencrypt.Job` background job finds these records and re-encrypts them with the current active key.
 
-## Как работает
+## How the job works
 
-1. Job запускается с интервалом (по умолчанию 30 секунд)
-2. Вызывает `keys.Manager.EnsureActive()` для получения текущего активного ключа
-3. Запрашивает батч записей, у которых `key_version` не совпадает с активной версией
-4. Для каждой записи:
-   - Если тип `binary` — читает blob, расшифровывает старым ключом, шифрует новым, сохраняет
-   - Если тип не `binary` — обновляет `key_version` на новый (payload уже перешифрован при обновлении записи)
-   - Обновляет запись в БД с новым `key_version`
-5. Цикл повторяется, пока есть записи для перешифрования
+1. The job runs at a configurable interval. The default is 30 seconds.
+2. It calls `keys.Manager.EnsureActive()` to get the current active key.
+3. It fetches a batch of records whose `key_version` differs from the active version.
+4. It processes each record according to its type.
+   - For a `binary` record, it reads the blob, decrypts it with the old key, encrypts it with the new key, and saves it.
+   - For other record types, it changes only the `key_version`. The record update handles payload re-encryption.
+   - For both cases, it writes the new `key_version` to the record in the database.
+5. It repeats the batch process until no records are left to re-encrypt.
 
-## Структура данных
+## Data structure
 
-Таблица `key_versions`:
-| Колонка          | Тип       | Описание                            |
-| ---------------- | --------- | ----------------------------------- |
-| `id`             | BIGSERIAL | PK                                  |
-| `version`        | BIGINT    | Порядковый номер версии (UNIQUE)    |
-| `status`         | TEXT      | `active`, `deprecated` или `retired` |
-| `encrypted_key`  | BYTEA     | Data key, зашифрованный master key  |
-| `key_nonce`      | BYTEA     | Nonce для расшифровки data key      |
-| `created_at`     | TIMESTAMPTZ | Время создания                     |
-| `deprecated_at`  | TIMESTAMPTZ | Время депрекации (nullable)        |
-| `retired_at`     | TIMESTAMPTZ | Время вывода из обращения (nullable)|
+The `key_versions` table stores the following fields.
 
-## Формат шифротекста
+| Column | Type | Description |
+| --- | --- | --- |
+| `id` | BIGSERIAL | Primary key |
+| `version` | BIGINT | Sequential version number (UNIQUE) |
+| `status` | TEXT | `active`, `deprecated`, or `retired` |
+| `encrypted_key` | BYTEA | Data key encrypted with the master key |
+| `key_nonce` | BYTEA | Nonce used to decrypt the data key |
+| `created_at` | TIMESTAMPTZ | Time the key was created |
+| `deprecated_at` | TIMESTAMPTZ | Time the key was deprecated (nullable) |
+| `retired_at` | TIMESTAMPTZ | Time the key was retired (nullable) |
 
-Шифротекст имеет формат: `GK1` + nonce (12 байт) + AES-256-GCM ciphertext. Префикс `GK1` позволяет отличить шифротекст от legacy-данных.
+## Ciphertext format
 
-## Мониторинг
+The ciphertext starts with the `GK1` prefix, followed by a 12-byte nonce and the AES-256-GCM ciphertext. The prefix distinguishes encrypted payloads from legacy data.
 
-Для контроля состояния перешифрования:
+## Monitoring
 
-1. Проверьте количество deprecated-ключей:
+1. List the deprecated key versions.
+
    ```sql
    SELECT version, status, deprecated_at FROM key_versions WHERE status = 'deprecated';
    ```
 
-2. Проверьте количество записей, ожидающих перешифрования:
+2. Count the records waiting for re-encryption.
+
    ```sql
    SELECT COUNT(*) FROM records r
    WHERE r.key_version != (SELECT version FROM key_versions WHERE status = 'active' LIMIT 1);
    ```
 
-3. После завершения перешифрования переведите deprecated-ключи в retired через `keys.Manager.Retire(version)`
+3. Once re-encryption is complete, call `keys.Manager.Retire(version)` to retire each deprecated key.
 
-## Устранение неполадок
+## Troubleshooting
 
-| Проблема                       | Решение                                                |
-| ------------------------------ | ------------------------------------------------------ |
-| Job не обрабатывает записи     | Проверьте наличие active-ключа в `key_versions`        |
-| Ошибка при расшифровке blob    | Убедитесь, что мастер-ключ в конфиге корректный        |
-| Медленное перешифрование       | Увеличьте `batchSize` (через `WithBatchSize` опцию)    |
-| Blob-файл не найден            | Проверьте путь в `blob.path` и целостность хранилища   |
+| Problem | What to check |
+| --- | --- |
+| The job does not process records | Check for an active key in `key_versions`. |
+| Blob decryption fails | Verify the master key in the configuration. |
+| Re-encryption is slow | Increase `batchSize` using the `WithBatchSize` option. |
+| A blob file is missing | Check the path in `blob.path` and verify the integrity of blob storage. |
