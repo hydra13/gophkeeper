@@ -1,71 +1,72 @@
-# Ротация ключей шифрования
+# Encryption Key Rotation
 
-## Обзор
+## Overview
 
-GophKeeper использует двухуровневую модель шифрования (envelope encryption):
-- **Мастер-ключ** (`crypto.master_key` в конфигурации) — 32-байтный ключ, хранится вне БД
-- **Data keys** — уникальные 32-байтные ключи для каждой версии, шифруются мастер-ключом и хранятся в таблице `key_versions`
+GophKeeper uses two levels of keys for envelope encryption.
 
-Жизненный цикл data key:
+- The **master key** (`crypto.master_key` in the configuration) is a 32-byte key stored outside the database.
+- Each version has a unique 32-byte **data key**. The master key encrypts the data key, and the `key_versions` table stores it in encrypted form.
+
+Each data key goes through three states.
+
 ```
 active → deprecated → retired
 ```
 
-- **active** — используется для шифрования новых данных и расшифровки
-- **deprecated** — не используется для шифрования, но допускает расшифровку (пока данные не перешифрованы)
-- **retired** — ключ выведен из обращения, все данные перешифрованы на новую версию
+- **active** — encrypts new data and decrypts existing data.
+- **deprecated** — can still decrypt data written with this key while re-encryption is in progress. New writes use the active key.
+- **retired** — the key is out of use after all its data has been re-encrypted with a newer version.
 
-## Процедура ротации ключа
+## How rotation works
 
-Ротация выполняется через `keys.Manager.Rotate()`:
-1. Текущий active ключ переводится в статус **deprecated**
-2. Создаётся новая версия data key в статусе **active**
-3. Все новые записи шифруются уже новым active ключом
+1. `keys.Manager.Rotate()` marks the current active key as **deprecated**.
+2. It creates a new data key version and marks it as **active**.
+3. All new records use the new active key.
 
-Фоновый job `reencrypt.Job` автоматически находит записи, зашифрованные deprecated-ключами, и перешифровывает их текущим active-ключом.
+When enabled, the `reencrypt.Job` background job finds records encrypted with deprecated keys and re-encrypts them with the current active key.
 
-## Ручная ротация (эксплуатационный сценарий)
+## Manual rotation
 
-Ротация ключей инициируется вызовом метода `Rotate()` менеджера ключей (`keys.Manager`). В рамках MVP автоматического административного endpoint или CLI-команды для ротации нет — процедура требует прямого вызова из кода сервера.
+In the MVP, an operator initiates rotation by calling the `Rotate()` method on the key manager (`keys.Manager`) from server code. The MVP has no dedicated admin endpoint or built-in CLI command for rotation.
 
-**Порядок действий оператора:**
+1. Check that the server is running and can connect to the database.
+2. Initiate rotation using one of these methods.
+   - Add a temporary call to `keys.Manager.Rotate()` in the server code and restart the server.
+   - If your deployment provides an admin command in the CLI or server entry point, use it to call `Rotate()`.
+3. Wait for the `reencrypt` background job to finish re-encrypting the data.
+4. Call `keys.Manager.Retire(version)` for each deprecated key to mark it as `retired`.
 
-1. Убедитесь, что сервер запущен и подключение к БД работает
-2. Инициируйте ротацию одним из способов:
-   - Добавьте временный вызов `keys.Manager.Rotate()` в код сервера и перезапустите его
-   - Или вызовите `Rotate()` через отдельную admin-команду (если добавлена в CLI/entrypoint)
-3. Дождитесь завершения фонового перешифрования (job `reencrypt`)
-4. После завершения перешифрования вызовите `keys.Manager.Retire(version)` для перевода deprecated-ключей в статус `retired`
+> **MVP limitation.** Rotation requires a manual call from code. Automation is planned for after the MVP.
 
-> **Ограничение MVP:** ротация ключей не автоматизирована и не имеет выделенного admin endpoint. Процедура выполняется вручную через вызов из кода. Автоматизация запланирована в post-MVP.
+## Background re-encryption settings
 
-## Параметры фонового job перешифрования
+| Parameter | Default | Description |
+| --- | --- | --- |
+| `batchSize` | 100 | Number of records processed per batch |
+| `interval` | 30s | Time between runs |
 
-| Параметр        | Значение по умолчанию | Описание                           |
-| --------------- | --------------------- | ----------------------------------- |
-| `batchSize`     | 100                   | Количество записей за одну итерацию |
-| `interval`      | 30s                   | Интервал между запусками            |
+## Incident response
 
-## Обработка инцидентов
+### Compromised master key
 
-### Компрометация мастер-ключа
+Existing data keys are encrypted with the original master key. Changing the configuration and restarting the server leaves those keys wrapped with the original key. Keep it available until you have migrated the data keys and verified that the replacement can decrypt them.
 
-1. Немедленно сгенерируйте новый 32-байтный мастер-ключ
-2. Обновите `crypto.master_key` в конфигурации
-3. Перезапустите сервер — при старте будет создана новая версия data key
-4. Запустите перешифрование всех данных
-5. После завершения переведите старые ключи в retired
+1. Generate a new 32-byte master key immediately.
+2. Once the data keys have been migrated, update `crypto.master_key` in the configuration.
+3. Restart the server and call `keys.Manager.Rotate()` to create a new active data key.
+4. Run re-encryption for all data.
+5. Retire the old data keys once re-encryption is complete.
 
-### Невозможно расшифровать данные
+### Cannot decrypt data
 
-1. Проверьте, что `crypto.master_key` в конфигурации соответствует ключу, которым были зашифрованы data keys
-2. Проверьте статус ключа в `key_versions` — ключ должен быть `active` или `deprecated`
-3. Проверьте целостность `encrypted_key` и `key_nonce` в `key_versions`
-4. Если мастер-ключ утерян — восстановление данных невозможно
+1. Check that `crypto.master_key` matches the master key used to encrypt the data keys.
+2. Check the key's status in `key_versions`. It must be `active` or `deprecated`.
+3. Verify the integrity of `encrypted_key` and `key_nonce` in `key_versions`.
+4. If the master key is lost, the data it protects cannot be recovered.
 
-### Re-encryption job не завершается
+### The re-encryption job does not finish
 
-1. Проверьте логи сервера на ошибки при обработке батчей
-2. Проверьте, что в `key_versions` есть активная версия
-3. Проверьте подключение к БД и blob-хранилищу
-4. При необходимости увеличьте `batchSize` или `interval` через опции job
+1. Check the server logs for errors processing batches.
+2. Verify that `key_versions` contains an active version.
+3. Check connectivity to the database and blob storage.
+4. If needed, increase `batchSize` or `interval` using the job options.

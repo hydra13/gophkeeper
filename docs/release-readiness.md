@@ -1,73 +1,75 @@
 # Release Readiness Review — GophKeeper MVP
 
-**Дата:** 2026-03-30
-**Версия:** MVP (iter_7)
-**Статус:** Повторная remediation-проверка пройдена
+**Date:** 2026-03-30
 
-## Область этой проверки
+**Version:** MVP (iter_7)
 
-Этот документ фиксирует только то, что было повторно подтверждено в task_23 по коду, README и воспроизводимым командам. Недоказанные или не перепроверенные в этой задаче утверждения здесь не используются как основание для решения о readiness.
+**Status:** Passed the follow-up review after remediation
 
-## Воспроизводимые проверки
+## Scope of this review
 
-| Проверка | Статус | Подтверждение |
-| -------- | ------ | ------------- |
-| CLI metadata-сценарии | OK | `go test ./cmd/client/cli -run 'Test.*Metadata' -count=1` |
-| TLS/defaults unit-тесты | OK | `go test ./cmd/client/cli -run 'TestDefault' -count=1` (8 тестов) |
-| Fail-fast bootstrap | OK | `go test ./cmd/server -run 'Test.*(WireDeps|Main|Fail)' -count=1` |
-| Порог покрытия 70% | OK | `make cover-check` → `Coverage (excl. mocks, generated): 75.6%` |
-| README / quick start / defaults не противоречат коду | OK | Сверка `README.md` с `cmd/client/cli/main.go`, `cmd/server/main.go`, `internal/app/server.go` |
+This review records the findings that task_23 verified against the code, the README, and reproducible commands. Only findings rechecked during that task informed the release decision.
 
-## Подтверждённые release-readiness факты
+## Reproducible checks
 
-### 1. Metadata в CLI
+| Check | Status | Evidence |
+| --- | --- | --- |
+| CLI metadata operations | OK | `go test ./cmd/client/cli -run 'Test.*Metadata' -count=1` |
+| Unit tests for TLS and CLI defaults | OK | `go test ./cmd/client/cli -run 'TestDefault' -count=1` (8 tests) |
+| Fail-fast server startup | OK | `go test ./cmd/server -run 'Test.*(WireDeps\|Main\|Fail)' -count=1` |
+| 70% coverage threshold | OK | `make cover-check` reported `Coverage (excl. mocks, generated): 75.6%` |
+| README quick start and defaults match the code | OK | Compared `README.md` with `cmd/client/cli/main.go`, `cmd/server/main.go`, and `internal/app/server.go` |
 
-- `add` и `update` поддерживают `--metadata`.
-- Подтверждены установка, изменение, очистка и metadata-only update.
-- Metadata проходит через CLI и транспорт без потери значения.
+## Verified findings
+
+### 1. CLI metadata
+
+- Both `add` and `update` support `--metadata`.
+- Tests covered setting, changing, and clearing metadata, including updates that change only metadata.
+- The CLI and transport preserve the metadata value.
 
 ### 2. TLS quick start
 
-- Сервер работает в TLS-only режиме для HTTP и gRPC.
-- CLI по умолчанию использует `localhost:9090` (подтверждено unit-тестом `TestDefaultServerAddr`).
-- CLI использует `configs/certs/dev.crt`, если запущен из корня репозитория (подтверждено unit-тестом `TestDefaultTLSCertFile`).
-- При отсутствии сертификата CLI завершает работу с явной ошибкой `TLS certificate is required...`, а не пытается подключаться insecure (подтверждено unit-тестом `TestDefaultNewCoreNoCertError`).
-- Quick start в `README.md` согласован с этими default-настройками.
-- Отдельный e2e TLS smoke (реальное подключение клиент→сервер) не выполнялся.
+- The server requires TLS for both HTTP and gRPC.
+- The CLI defaults to `localhost:9090`, as verified by `TestDefaultServerAddr`.
+- When run from the repository root, the CLI uses `configs/certs/dev.crt`, as verified by `TestDefaultTLSCertFile`.
+- If the certificate is missing, the CLI exits with the error `TLS certificate is required...` before attempting a connection. The `TestDefaultNewCoreNoCertError` unit test covers this behavior.
+- The quick start in `README.md` matches these defaults.
+- The review did not include a separate end-to-end TLS smoke test with a live client-to-server connection.
 
-### 3. Fail-fast bootstrap
+### 3. Fail-fast server startup
 
-- Пустой DSN блокирует старт.
-- Ошибка подключения к БД блокирует старт.
-- Ошибка миграций блокирует старт.
-- Stub/bootstrap-режим для этих сценариев не используется.
+- An empty DSN prevents startup.
+- A database connection failure prevents startup.
+- A migration failure prevents startup.
+- In these cases, the server exits without falling back to a stub or bootstrap mode.
 
-### 4. Покрытие
+### 4. Coverage
 
-- Порог `>= 70%` подтверждён командой `make cover-check`.
-- Источник правды для этой метрики: `Makefile` и `docs/coverage-policy.md`.
-- Фактическое значение повторной проверки: `75.6%`.
+- `make cover-check` confirmed the `>= 70%` threshold.
+- `Makefile` and `docs/coverage-policy.md` define the metric.
+- The follow-up review measured `75.6%` coverage.
 
-## Residual Risk / Backlog
+## Remaining risks and backlog
 
-Следующие ограничения остаются явной частью MVP/backlog и не должны трактоваться как "скоро будет" или "уже закрыто":
+The following limitations applied to the reviewed MVP. Backlog entries carry no commitment to a delivery date.
 
-- HTTP transport client остаётся post-MVP заглушкой; рабочий клиентский транспорт — gRPC.
-- Ротация ключей и re-encryption требуют эксплуатационной процедуры, а не отдельной пользовательской команды.
-- Desktop/Web-клиенты остаются вне MVP.
-- OTP/TOTP остаётся вне MVP.
-- TUI остаётся вне MVP.
-- Импорт/экспорт данных остаётся вне MVP.
+- The Go HTTP transport client remains a post-MVP stub. The working client transport is gRPC.
+- Key rotation and re-encryption require an operator procedure. There is no dedicated user command.
+- The desktop and web clients are outside the MVP.
+- OTP/TOTP is outside the MVP.
+- The TUI is outside the MVP.
+- Data import and export are outside the MVP.
 
-## Итоговый чеклист
+## Final checklist
 
-- `README.md` согласован с фактическими CLI/TLS/defaults.
-- `metadata` доступна пользователю через CLI и подтверждена тестами.
-- TLS defaults и quick-start prerequisites подтверждены unit-тестами и согласованы с README.
-- Сервер стартует по fail-fast модели и не маскирует ошибки зависимостей.
-- Порог покрытия подтверждён воспроизводимой командой из репозитория.
-- Ограничения MVP перечислены явно и не замаскированы под готовый функционал.
+- `README.md` matches the CLI behavior and TLS defaults.
+- Users can manage `metadata` through the CLI, and tests cover this behavior.
+- Unit tests verify the TLS defaults and quick-start prerequisites documented in the README.
+- The server fails fast on startup and reports dependency errors.
+- A reproducible command in the repository verifies the coverage threshold.
+- The review identifies each MVP limitation and distinguishes it from released functionality.
 
-## Итоговое решение
+## Release decision
 
-Повторная remediation-проверка не обнаружила расхождений между `README.md`, кодом, `.memory-bank/validation.md` и этим release-readiness checklist в четырёх критичных областях: CLI metadata, TLS quick start, fail-fast bootstrap и покрытие 70%.
+The follow-up review found that `README.md`, the code, `.memory-bank/validation.md`, and this checklist agreed on all four release criteria reviewed in task_23. These were CLI metadata, the TLS quick start, fail-fast server startup, and the 70% coverage threshold.
