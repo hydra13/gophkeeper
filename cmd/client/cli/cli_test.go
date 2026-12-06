@@ -1336,21 +1336,14 @@ func TestCLIRunUpdateMetadataOnly(t *testing.T) {
 			Name:     "old-name",
 			Metadata: "old meta",
 			Payload:  models.TextPayload{Content: "original content"},
-			Revision: 1,
+			Revision: 0,
 		}, nil
 	}
 
 	var savedRecord *models.Record
 	env.transport.UpdateRecordFunc = func(ctx context.Context, rec *models.Record) (*models.Record, error) {
 		savedRecord = rec
-		return &models.Record{
-			ID:       rec.ID,
-			Type:     rec.Type,
-			Name:     rec.Name,
-			Metadata: rec.Metadata,
-			Payload:  rec.Payload,
-			Revision: rec.Revision + 1,
-		}, nil
+		return rec, nil
 	}
 
 	env.captureOutput(func() {
@@ -1361,6 +1354,9 @@ func TestCLIRunUpdateMetadataOnly(t *testing.T) {
 
 	if env.lastFatal() != nil {
 		t.Fatalf("unexpected fatal: %v", env.lastFatal())
+	}
+	if savedRecord.Revision != 1 {
+		t.Fatalf("expected update to send revision 1, got %d", savedRecord.Revision)
 	}
 	if savedRecord.Metadata != "new meta only" {
 		t.Fatalf("expected metadata 'new meta only', got %q", savedRecord.Metadata)
@@ -1445,14 +1441,7 @@ func TestCLIRunUpdateClearMetadataOnly(t *testing.T) {
 	var savedRecord *models.Record
 	env.transport.UpdateRecordFunc = func(ctx context.Context, rec *models.Record) (*models.Record, error) {
 		savedRecord = rec
-		return &models.Record{
-			ID:       rec.ID,
-			Type:     rec.Type,
-			Name:     rec.Name,
-			Metadata: rec.Metadata,
-			Payload:  rec.Payload,
-			Revision: rec.Revision + 1,
-		}, nil
+		return rec, nil
 	}
 
 	env.captureOutput(func() {
@@ -1463,6 +1452,9 @@ func TestCLIRunUpdateClearMetadataOnly(t *testing.T) {
 
 	if env.lastFatal() != nil {
 		t.Fatalf("unexpected fatal: %v", env.lastFatal())
+	}
+	if savedRecord.Revision != 2 {
+		t.Fatalf("expected update to send revision 2, got %d", savedRecord.Revision)
 	}
 	if savedRecord.Metadata != "" {
 		t.Fatalf("expected empty metadata after clear, got %q", savedRecord.Metadata)

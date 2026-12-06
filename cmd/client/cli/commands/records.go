@@ -299,6 +299,7 @@ func (r *Runner) RunUpdate(args []string) {
 		}
 	}
 
+	existing.Revision++
 	result, err := core.SaveRecord(ctx, existing)
 	if err != nil {
 		r.fatal(err)
